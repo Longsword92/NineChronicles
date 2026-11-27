@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Cysharp.Threading.Tasks;
-using mixpanel;
 using Nekoyume.ApiClient;
 using Nekoyume.Blockchain;
 using Nekoyume.EnumType;
@@ -57,6 +56,10 @@ namespace Nekoyume.UI
             public bool ActionPointNotEnough;
             public bool IsClear;
             public bool IsEndStage;
+
+            /// <summary>다음 스테이지가 하드월드 진행 개방으로 아직 열리지 않았는지.</summary>
+            public bool IsNextStageLocked;
+
             public int LastClearedStageIdBeforeResponse;
 
             /// <summary>
@@ -409,6 +412,7 @@ namespace Nekoyume.UI
 
         public void Show(Model model, bool isBoosted, List<TableData.EquipmentItemRecipeSheet.Row> newRecipes)
         {
+            newRecipes = newRecipes?.Where(x => x.TryGetResultEquipmentItemRow(out _)).ToList();
             canvasGroup.alpha = 1f;
             canvasGroup.blocksRaycasts = true;
             if (isBoosted && model.StageType == StageType.HackAndSlash)
@@ -427,6 +431,7 @@ namespace Nekoyume.UI
                     ActionPointNotEnough = model.ActionPointNotEnough,
                     IsClear = model.IsClear,
                     IsEndStage = model.IsEndStage,
+                    IsNextStageLocked = model.IsNextStageLocked,
                     LastClearedStageIdBeforeResponse = model.LastClearedStageIdBeforeResponse,
                     ClearedCountForEachWaves = ModelForMultiHackAndSlash.ClearedCountForEachWaves
                 };
@@ -651,7 +656,8 @@ namespace Nekoyume.UI
                 stagePreparationButton.interactable = canExit && !SharedModel.IsClear;
             }
 
-            if (!SharedModel.IsEndStage && isActionPointEnough && SharedModel.IsClear)
+            if (!SharedModel.IsEndStage && !SharedModel.IsNextStageLocked && isActionPointEnough &&
+                SharedModel.IsClear)
             {
                 nextButton.gameObject.SetActive(true);
                 nextButton.interactable = true;
@@ -815,7 +821,7 @@ namespace Nekoyume.UI
             player.DisableHUD();
             ActionRenderHandler.Instance.Pending = true;
 
-            var props = new Dictionary<string, Value>()
+            var props = new Dictionary<string, AnalyticsValue>()
             {
                 ["StageId"] = SharedModel.StageID
             };
@@ -899,7 +905,7 @@ namespace Nekoyume.UI
 
         private void GoToMain(bool worldClear)
         {
-            var props = new Dictionary<string, Value>()
+            var props = new Dictionary<string, AnalyticsValue>()
             {
                 ["StageId"] = Game.Game.instance.Stage.stageId
             };

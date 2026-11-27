@@ -15,7 +15,6 @@ using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using JetBrains.Annotations;
 using Lib9c;
-using mixpanel;
 using Nekoyume.Battle;
 using Nekoyume.Blockchain;
 using Nekoyume.EnumType;
@@ -631,7 +630,8 @@ namespace Nekoyume.Game.Battle
                         yield break;
                     }
 
-                    _infiniteTowerFloorCount = log.stageId;
+                    _infiniteTowerFloorCount = InfiniteTowerFloorHelper.GetFloorNumber(
+                        TableSheets.Instance.InfiniteTowerFloorSheet, log.stageId);
                     zone = GetCurrentInfiniteTowerBackgroundKey();
                     bgmName = stageRow.BGM;
 
@@ -676,7 +676,8 @@ namespace Nekoyume.Game.Battle
             }
             else if (StageType == StageType.InfiniteTower)
             {
-                title.Show(StageType, stageId);
+                title.Show(StageType, InfiniteTowerFloorHelper.GetFloorNumber(
+                    TableSheets.Instance.InfiniteTowerFloorSheet, stageId));
             }
             else
             {
@@ -842,11 +843,14 @@ namespace Nekoyume.Game.Battle
                     {
                         _battleResultModel.WorldName = worldRow.GetLocalizedName();
                         _battleResultModel.IsEndStage = stageId == worldRow.StageEnd;
+                        _battleResultModel.IsNextStageLocked = !_battleResultModel.IsEndStage &&
+                            !WorldOpenFront.IsStageOpen(worldRow.Id, stageId + 1);
                     }
                     else
                     {
                         _battleResultModel.WorldName = string.Empty;
                         _battleResultModel.IsEndStage = false;
+                        _battleResultModel.IsNextStageLocked = false;
                     }
 
                     if (TableSheets.Instance.StageSheet
@@ -925,6 +929,11 @@ namespace Nekoyume.Game.Battle
                         ? BattleResultPopup.NextState.None
                         : BattleResultPopup.NextState.GoToMain;
                 }
+                else if (_battleResultModel.IsNextStageLocked)
+                {
+                    // 다음 스테이지가 아직 열리지 않았다(하드월드 진행 개방). 자동으로 넘어가지 않는다.
+                    _battleResultModel.NextState = BattleResultPopup.NextState.None;
+                }
                 else
                 {
                     _battleResultModel.NextState = BattleResultPopup.NextState.NextStage;
@@ -948,7 +957,7 @@ namespace Nekoyume.Game.Battle
             var characterSheet = TableSheets.Instance.CharacterSheet;
             var costumeStatSheet = TableSheets.Instance.CostumeStatSheet;
             var cp = CPHelper.GetCPV2(States.Instance.CurrentAvatarState, characterSheet, costumeStatSheet);
-            var props = new Dictionary<string, Value>()
+            var props = new Dictionary<string, AnalyticsValue>()
             {
                 ["StageId"] = log.stageId,
                 ["ClearedWave"] = log.clearedWaveNumber,

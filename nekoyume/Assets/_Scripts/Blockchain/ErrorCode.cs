@@ -81,6 +81,10 @@ namespace Nekoyume.Blockchain
                 case InvalidWorldException _:
                     code = "13";
                     break;
+                case StageNotOpenedException _:
+                    key = "UI_WORLD_OPEN_LOCKED";
+                    code = "67";
+                    break;
                 case InvalidStageException _:
                     code = "14";
                     break;
@@ -323,8 +327,8 @@ namespace Nekoyume.Blockchain
                 "Unity/Error",
                 ("code", code),
                 ("key", key),
-                ("AgentAddress", Game.Game.instance.Agent.Address.ToString()),
-                ("AvatarAddress", Game.Game.instance.States.CurrentAvatarState.address.ToString()));
+                ("AgentAddress", Game.Game.instance.Agent?.PrivateKey?.Address.ToString() ?? string.Empty),
+                ("AvatarAddress", Game.Game.instance.States?.CurrentAvatarState?.address.ToString() ?? string.Empty));
 
             errorMsg = errorMsg == string.Empty
                 ? string.Format(

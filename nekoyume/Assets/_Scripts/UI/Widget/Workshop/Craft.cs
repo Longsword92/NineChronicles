@@ -28,7 +28,6 @@ using TMPro;
 
 namespace Nekoyume.UI
 {
-    using mixpanel;
     using UniRx;
     using Toggle = Module.Toggle;
 
@@ -239,12 +238,12 @@ namespace Nekoyume.UI
             ShowWithToggleIndex(0, ignoreShowAnimation);
 
             if (!TableSheets.Instance.EquipmentItemRecipeSheet
-                .TryGetValue(equipmentRecipeId, out var row))
+                .TryGetValue(equipmentRecipeId, out var row) ||
+                !row.TryGetResultEquipmentItemRow(out var itemRow))
             {
                 return;
             }
 
-            var itemRow = row.GetResultEquipmentItemRow();
             recipeScroll.ShowAsEquipment(itemRow.ItemSubType, true, row);
             if (SharedModel.UnlockedRecipes.Value.Contains(equipmentRecipeId))
             {
@@ -613,7 +612,7 @@ namespace Nekoyume.UI
 
                         Analyzer.Instance.Track(
                             "Unity/Replace_Combination_Material",
-                            new Dictionary<string, Value>()
+                            new Dictionary<string, AnalyticsValue>()
                             {
                                 ["MaterialCount"] = materialCount,
                                 ["BurntCrystal"] = (long)recipeInfo.CostCrystal.MajorUnit,

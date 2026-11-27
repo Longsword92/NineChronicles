@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Nekoyume.Helper;
 using Nekoyume.L10n;
 using Nekoyume.Model.Mail;
@@ -11,9 +11,7 @@ using UnityEngine.UI;
 
 namespace Nekoyume.UI
 {
-
     using Nekoyume.PandoraBox;
-    using mixpanel;
     using Blockchain;
     using System.Linq;
     using UniRx;

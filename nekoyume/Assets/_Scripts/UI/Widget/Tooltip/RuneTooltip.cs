@@ -330,13 +330,14 @@ namespace Nekoyume.UI
         {
             var data = itemViewDataScriptableObject.GetItemViewData(row.Grade);
             gradeImage.overrideSprite = data.GradeBackground;
+            GradeFrameHelper.ApplyGradeFrame(gradeImage, runeImage, data);
             gradeHsv.range = data.GradeHsvRange;
             gradeHsv.hue = data.GradeHsvHue;
             gradeHsv.saturation = data.GradeHsvSaturation;
             gradeHsv.value = data.GradeHsvValue;
 
             var color = LocalizationExtensions.GetItemGradeColor(row.Grade);
-            gradeText.text = L10nManager.Localize($"UI_ITEM_GRADE_{row.Grade}");
+            gradeText.text = L10nManager.LocalizeGrade(row.Grade);
             gradeText.color = color;
             runeNameText.color = color;
             subTypeText.color = color;

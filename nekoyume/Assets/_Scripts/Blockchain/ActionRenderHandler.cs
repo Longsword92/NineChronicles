@@ -29,7 +29,6 @@ using Libplanet.Action.State;
 using Libplanet.Common;
 using Libplanet.Crypto;
 using Libplanet.Types.Assets;
-using mixpanel;
 using Nekoyume.Action.CustomEquipmentCraft;
 using Nekoyume.Action.Garages;
 using Nekoyume.Action.Guild;
@@ -129,7 +128,7 @@ namespace Nekoyume.Blockchain
                         var type = actionType.TypeIdentifier.Inspect();
                         Analyzer.Instance.Track(
                             "Unity/ActionRender",
-                            new Dictionary<string, Value>
+                            new Dictionary<string, AnalyticsValue>
                             {
                                 ["ActionType"] = type,
                                 ["Elapsed"] = elapsed,
@@ -156,6 +155,7 @@ namespace Nekoyume.Blockchain
             RewardGold();
             GameConfig();
             BoostSchedule();
+            WorldOpen();
             CreateAvatar();
             TransferAsset();
             TransferAssets();
@@ -576,6 +576,25 @@ namespace Nekoyume.Blockchain
                 NcDebug.LogError($"[BoostSchedule] failed to replace BoostScheduleSheet: {e}");
             }
         }
+
+        /// <summary>
+        /// 개방 시트가 패치되면 게이트 판정을 다시 읽는다. 기준치를 낮춘 패치는 그 블록에서 바로 개방을 확정하므로
+        /// 조건 시트도 본다. 패치 블록의 tip 상태 루트는 아직 패치 전이라 tip 이 그 블록을 넘은 뒤에 읽는다.
+        /// </summary>
+        private void WorldOpen()
+        {
+            _actionRenderer.EveryRender<PatchTableSheet>()
+                .Where(eval => eval.Exception is null && IsWorldOpenTable(eval.Action.TableName))
+                .Subscribe(eval => WorldOpenFront.RequestRefreshAfter(eval.BlockIndex))
+                .AddTo(_disposables);
+            _actionRenderer.EveryRender<PatchTableSheetCompressed>()
+                .Where(eval => eval.Exception is null && IsWorldOpenTable(eval.Action.TableName))
+                .Subscribe(eval => WorldOpenFront.RequestRefreshAfter(eval.BlockIndex))
+                .AddTo(_disposables);
+        }
+
+        private static bool IsWorldOpenTable(string tableName) =>
+            tableName == nameof(WorldOpenSheet) || tableName == nameof(WorldOpenConditionSheet);
 
         private void RedeemCode()
         {
@@ -1692,7 +1711,7 @@ namespace Nekoyume.Blockchain
                     break;
                 /*case Action.ItemEnhancement.EnhancementResult.Fail:
                     Analyzer.Instance.Track("Unity/ItemEnhancement Failed",
-                        new Dictionary<string, Value>
+                        new Dictionary<string, AnalyticsValue>
                         {
                             ["GainedCrystal"] = (long)result.CRYSTAL.MajorUnit,
                             ["BurntNCG"] = (long)result.gold,
@@ -2616,7 +2635,7 @@ namespace Nekoyume.Blockchain
             if (eval.Action.StageBuffId.HasValue)
             {
                 Analyzer.Instance.Track("Unity/Use Crystal Bonus Skill",
-                    new Dictionary<string, Value>
+                    new Dictionary<string, AnalyticsValue>
                     {
                         ["RandomSkillId"] = eval.Action.StageBuffId.Value,
                         ["IsCleared"] = simulator.Log.IsClear,
@@ -3360,16 +3379,18 @@ namespace Nekoyume.Blockchain
 
         private void ResponseGrinding((ActionEvaluation<Grinding> eval, List<Equipment> equipmentList) prepared)
         {
-            var crystalReward = CrystalCalculator.CalculateCrystal(
-                prepared.equipmentList,
-                false,
-                TableSheets.Instance.CrystalEquipmentGrindingSheet,
-                TableSheets.Instance.CrystalMonsterCollectionMultiplierSheet,
-                States.Instance.StakingLevel);
-            var itemRewards = Action.Grinding.CalculateMaterialReward(
-                    prepared.equipmentList,
-                    TableSheets.Instance.CrystalEquipmentGrindingSheet,
-                    TableSheets.Instance.MaterialItemSheet)
+            // 세션 중 테이블 패치로 새 장비가 들어오면 이 클라의 분쇄 시트에는 행이 없다. 여기서 던지면 이 액션의
+            // 렌더 구독이 끊겨 세션 끝까지 분쇄 결과가 안 보이므로, 계산이 안 되면 보상 화면만 건너뛴다(지급은 체인이 했다).
+            if (!Util.TryCalculateGrindingReward(prepared.equipmentList, out var crystalReward, out var materialRewards))
+            {
+                OneLineSystem.Push(
+                    MailType.Grinding,
+                    L10nManager.Localize("NOTIFICATION_CLAIM_GRINDING_REWARD"),
+                    NotificationCell.NotificationType.Information);
+                return;
+            }
+
+            var itemRewards = materialRewards
                 .OrderBy(pair => pair.Key.GetMaterialPriority())
                 .ThenByDescending(pair => pair.Key.Grade)
                 .ThenBy(pair => pair.Key.Id)
@@ -3655,6 +3676,15 @@ namespace Nekoyume.Blockchain
             worldMap.SharedViewModel.UnlockedWorldIds.AddRange(eval.Action.WorldIds);
             worldMap.SetWorldInformation(States.Instance.CurrentAvatarState.worldInformation);
 
+            // 하드월드 진행 개방으로 열린 지역이면 "새 지역 개방" 안내(한 번에 여럿이면 마지막 하나).
+            foreach (var worldId in eval.Action.WorldIds.OrderByDescending(id => id))
+            {
+                if (WorldMap.TryShowWorldOpenedPopup(worldId))
+                {
+                    break;
+                }
+            }
+
             UniTask.RunOnThreadPool(async () => { await UpdateAgentStateAsync(eval); }).Forget();
         }
 
@@ -3839,7 +3869,15 @@ namespace Nekoyume.Blockchain
                 var random = new LocalRandom(eval.RandomSeed);
                 var (itemId, quantity, tradable) = giftRow.Items.First();
 
-                var costume = ItemFactory.CreateCostume(costumeSheet[itemId], random.GenerateRandomGuid());
+                // 결과 화면은 코스튬만 그린다. 코스튬이 아니거나 이 클라 시트에 아직 없는 아이템(세션 중 패치)이면
+                // 화면만 건너뛴다 — 지급은 체인이 ItemSheet 기준으로 이미 했다.
+                if (!costumeSheet.TryGetValue(itemId, out var costumeRow))
+                {
+                    NcDebug.LogWarning($"[ClaimGifts] gift {giftId} item {itemId} is not a costume in this client's sheet — result screen skipped.");
+                    return;
+                }
+
+                var costume = ItemFactory.CreateCostume(costumeRow, random.GenerateRandomGuid());
                 Widget.Find<ClaimGiftsResultScreen>().Show(costume);
             });
         }
